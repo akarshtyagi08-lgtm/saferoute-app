@@ -1,34 +1,7 @@
 {
-  "version": 2,
-  "builds": [
-    {
-      "src": "api/*.py",
-      "use": "@vercel/python",
-      "config": {
-        "maxDuration": 15,
-        "memory": 1024
-      }
-    },
-    {
-      "src": "index.html",
-      "use": "@vercel/static"
-    },
-    {
-      "src": "css/**",
-      "use": "@vercel/static"
-    },
-    {
-      "src": "js/**",
-      "use": "@vercel/static"
-    },
-    {
-      "src": "assets/**",
-      "use": "@vercel/static"
-    }
-  ],
-  "routes": [
-    { "src": "/api/navigate", "dest": "/api/navigate.py" },
-    { "src": "/api/report", "dest": "/api/report.py" },
-    { "src": "/(.*)", "dest": "/$1" }
+  "rewrites": [
+    { "source": "/api/navigate", "destination": "/api/navigate.py" },
+    { "source": "/api/profile", "destination": "/api/profile.py" },
+    { "source": "/api/report", "destination": "/api/report.py" }
   ]
 }
