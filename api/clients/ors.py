@@ -40,7 +40,7 @@ def _osrm_fetch(coords_str: str, osrm_profile: str, alternatives: str = "true") 
             "type": "Feature",
             "geometry": r.get("geometry", {}),
             "properties": {
-                "summary": {"distance": r.get("distance", 1000.0), "duration": r.get("duration", 600.0)},
+                "summary": {"distance": r.get("distance", 1000.0), "duration": (float(r.get("distance", 1000.0)) / 1.35) if osrm_profile == "foot" else r.get("duration", 600.0)},
                 "segments": [{"steps": [{"name": s.get("name", "")} for s in raw_steps]}],
                 "turn_steps": parsed_steps,
                 "extras": {}
