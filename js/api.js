@@ -1,4 +1,4 @@
-async function fetchT(url, opts = {}, ms = 3500) {
+async function fetchT(url, opts = {}, ms = 4500) {
   const c = new AbortController(), id = setTimeout(() => c.abort(), ms);
   try { return await fetch(url, { ...opts, signal: c.signal }); } finally { clearTimeout(id); }
 }
@@ -9,11 +9,34 @@ function distKm(lat1, lon1, lat2, lon2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+async function queryOverpass(lat, lon, filters, radiusM = 3000) {
+  const body = `[out:json][timeout:5];(${filters.map(f => `nwr${f}(around:${radiusM},${lat.toFixed(5)},${lon.toFixed(5)});`).join('')});out center;`;
+  const r = await fetchT('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(body) }, 5000);
+  if (!r.ok) return [];
+  return ((await r.json()).elements || []).map(e => {
+    const elLat = e.lat ?? e.center?.lat, elLon = e.lon ?? e.center?.lon;
+    const name = e.tags?.name || e.tags?.['name:en'];
+    return (elLat && elLon && name) ? { name, lat: elLat, lon: elLon, tags: e.tags, d: distKm(lat, lon, elLat, elLon) } : null;
+  }).filter(Boolean).sort((a, b) => a.d - b.d);
+}
+
+export async function findNearestSafeHaven(lat, lon) {
+  try {
+    const els = await queryOverpass(lat, lon, [
+      '["amenity"="police"]',
+      '["amenity"~"hospital|clinic"]',
+      '["healthcare"~"hospital|clinic"]'
+    ], 3500);
+    if (els.length) return { label: els[0].name, coords: [els[0].lon, els[0].lat], d: els[0].d };
+  } catch (_) {}
+  return null;
+}
+
 export async function searchPlaces(q, bounds = null) {
   if ((q = q.trim()).length < 2) return [];
   const out = [], c = bounds ? bounds.getCenter() : { lat: 28.5892, lng: 77.3625 };
   try {
-    const r = await fetchT(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}&limit=12`);
+    const r = await fetchT(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}&limit=15`);
     if (r.ok) for (const f of ((await r.json()).features || [])) {
       const p = f.properties || {}, g = f.geometry?.coordinates;
       if (g) {
@@ -22,10 +45,10 @@ export async function searchPlaces(q, bounds = null) {
       }
     }
   } catch (_) {}
-  if (out.filter(x => x.d <= 25).length < 2) try {
-    const dLon = 0.15, dLat = 0.15;
+  if (out.filter(x => x.d <= 20).length < 2) try {
+    const dLon = 0.12, dLat = 0.12;
     const vb = `${(c.lng - dLon).toFixed(4)},${(c.lat + dLat).toFixed(4)},${(c.lng + dLon).toFixed(4)},${(c.lat - dLat).toFixed(4)}`;
-    const r = await fetchT(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&viewbox=${vb}&bounded=1&limit=6`);
+    const r = await fetchT(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&viewbox=${vb}&bounded=1&limit=8`);
     if (r.ok) for (const i of await r.json()) {
       const lat = parseFloat(i.lat), lon = parseFloat(i.lon);
       out.push({ label: i.display_name.split(',').slice(0, 3).join(', '), coords: [lon, lat], d: distKm(c.lat, c.lng, lat, lon) });
@@ -33,62 +56,36 @@ export async function searchPlaces(q, bounds = null) {
   } catch (_) {}
   const seen = new Set();
   return out
-    .filter(x => x.label && x.d <= 50 && !seen.has(x.label.toLowerCase()) && seen.add(x.label.toLowerCase()))
+    .filter(x => x.label && x.d <= 35 && !seen.has(x.label.toLowerCase()) && seen.add(x.label.toLowerCase()))
     .sort((a, b) => a.d - b.d)
     .slice(0, 5)
     .map(({ label, coords }) => ({ label, coords }));
 }
 
 export async function fetchNearbyRecommendations(lat, lon) {
-  const queries = [
-    { key: 'station', filter: '["railway"="station"]' },
-    { key: 'hospital', filter: '["amenity"~"hospital|clinic"]' },
-    { key: 'market', filter: '["shop"~"supermarket|mall|convenience"]["name"]' },
-    { key: 'park', filter: '["leisure"="park"]["name"]' },
-    { key: 'police', filter: '["amenity"="police"]' }
-  ];
-  const ov = `[out:json][timeout:4];(${queries.map(q => `nwr${q.filter}(around:3500,${lat.toFixed(5)},${lon.toFixed(5)});`).join('')});out center 25;`;
   try {
-    const r = await fetchT('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(ov) }, 4000);
-    if (r.ok) {
-      const els = ((await r.json()).elements || []).map(e => {
-        const elLat = e.lat ?? e.center?.lat, elLon = e.lon ?? e.center?.lon;
-        const name = e.tags?.name;
-        return (elLat && elLon && name) ? { name, lat: elLat, lon: elLon, tags: e.tags, d: distKm(lat, lon, elLat, elLon) } : null;
-      }).filter(Boolean).sort((a, b) => a.d - b.d);
-
-      const picks = [];
-      const pick = fn => { const m = els.find(fn); if (m) picks.push({ name: m.name, lat: m.lat, lon: m.lon }); };
-      pick(e => e.tags.railway === 'station');
-      pick(e => /hospital|clinic/.test(e.tags.amenity || ''));
-      pick(e => Boolean(e.tags.shop));
-      pick(e => e.tags.leisure === 'park');
-      pick(e => e.tags.amenity === 'police');
-      if (picks.length >= 2) return picks.slice(0, 5);
-    }
+    const els = await queryOverpass(lat, lon, [
+      '["railway"="station"]',
+      '["station"="subway"]',
+      '["amenity"~"hospital|clinic"]',
+      '["healthcare"~"hospital|clinic"]',
+      '["shop"~"supermarket|mall"]["name"]',
+      '["leisure"="park"]["name"]',
+      '["amenity"="police"]'
+    ], 3000);
+    const picks = [], seen = new Set();
+    const pick = fn => {
+      const m = els.find(e => !seen.has(e.name.toLowerCase()) && fn(e));
+      if (m) { seen.add(m.name.toLowerCase()); picks.push({ name: m.name, lat: m.lat, lon: m.lon }); }
+    };
+    pick(e => e.tags.railway === 'station' || e.tags.station === 'subway');
+    pick(e => /hospital|clinic/.test(e.tags.amenity || e.tags.healthcare || ''));
+    pick(e => Boolean(e.tags.shop));
+    pick(e => e.tags.leisure === 'park');
+    pick(e => e.tags.amenity === 'police');
+    if (picks.length) return picks.slice(0, 5);
   } catch (_) {}
-
-  const seen = new Set(), out = [];
-  for (const term of ['metro', 'hospital', 'market', 'park']) {
-    try {
-      const r = await fetchT(`https://photon.komoot.io/api/?q=${term}&lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&limit=8`, {}, 2500);
-      if (!r.ok) continue;
-      const nearby = ((await r.json()).features || [])
-        .map(f => ({ n: f.properties?.name, g: f.geometry?.coordinates }))
-        .filter(x => x.n && x.g)
-        .map(x => ({ ...x, d: distKm(lat, lon, x.g[1], x.g[0]) }))
-        .filter(x => x.d <= 5.0)
-        .sort((a, b) => a.d - b.d);
-      for (const item of nearby) {
-        if (!seen.has(item.n.toLowerCase())) {
-          seen.add(item.n.toLowerCase());
-          out.push({ name: item.n, lat: item.g[1], lon: item.g[0] });
-          break;
-        }
-      }
-    } catch (_) {}
-  }
-  return out.slice(0, 4);
+  return [];
 }
 
 export async function reverseGeocode(lat, lon) {

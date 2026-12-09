@@ -1,5 +1,5 @@
 import { SafeMapController } from './map.js';
-import { searchPlaces, fetchNearbyRecommendations, reverseGeocode, fetchSafeRoutes, submitHazardPin } from './api.js';
+import { searchPlaces, fetchNearbyRecommendations, findNearestSafeHaven, reverseGeocode, fetchSafeRoutes, submitHazardPin } from './api.js';
 
 const WEIGHTS = { day: { g: .2, l: .1, c: .25, i: .3, d: .15, h: 1 }, night: { g: .3, l: .35, c: .2, i: .05, d: .1, h: 1.35 }, solo: { g: .35, l: .3, c: .2, i: .05, d: .1, h: 1.5 } };
 const state = { origin: null, destination: null, originLabel: '', destLabel: '', profile: 'foot-walking', contextMode: 'day', autoNight: false, routes: [], selIdx: 0, safehavens: [], hazards: [], pinCoords: null, pickerTarget: null, spin: 0, retLane: false, sheet: 'half', compass: 0, stepIdx: 0, voice: true, sim: null, checkSec: 0, checkTimer: null, callTimer: null, callSec: 0 };
@@ -29,7 +29,7 @@ function bindInput(inId, clrId, which) {
     const res = await searchPlaces(q, mapCtrl.getBounds()); box.innerHTML = ''; if (!res.length) return box.classList.add('hidden');
     res.forEach(item => {
       const li = document.createElement('li'); li.textContent = item.label;
-      li.onclick = () => { const name = item.label.split(',').slice(0, 2).join(', '); inp.value = name; box.classList.add('hidden'); if (which === 'origin') { state.origin = item.coords; state.originLabel = name; } else { state.destination = item.coords; state.destLabel = name; } mapCtrl.setEndpoints(state.origin, state.destination, onDragEnd); if (state.origin && state.destination) runNav(false); };
+      li.onclick = () => { const name = item.label.split(',').slice(0, 2).join(', '); inp.value = name; box.classList.add('hidden'); if (which === 'origin') { state.origin = item.coords; state.originLabel = name; loadNearby(item.coords[1], item.coords[0]); } else { state.destination = item.coords; state.destLabel = name; } mapCtrl.setEndpoints(state.origin, state.destination, onDragEnd); if (state.origin && state.destination) runNav(false); };
       box.appendChild(li);
     });
     box.classList.remove('hidden');
@@ -128,7 +128,7 @@ $('declineCallBtn').onclick = () => { if (state.callTimer) clearInterval(state.c
 async function routeToNearestHaven() {
   const pt = state.origin || [mapCtrl.getCenter().lng, mapCtrl.getCenter().lat];
   setStatus('Locating nearest police or medical safe haven...');
-  const res = await searchPlaces('police station hospital', mapCtrl.getBounds());
+  const haven = await findNearestSafeHaven(pt[1], pt[0]); const res = haven ? [haven] : await searchPlaces('hospital', mapCtrl.getBounds());
   if (!res.length) return setStatus('No safe haven found nearby.', true);
   if (!state.origin) { state.origin = pt; $('originInput').value = 'Current Location'; }
   state.destination = res[0].coords; state.destLabel = res[0].label.split(',')[0]; $('destInput').value = state.destLabel; $('clearDestBtn').classList.remove('hidden'); runNav(false);
