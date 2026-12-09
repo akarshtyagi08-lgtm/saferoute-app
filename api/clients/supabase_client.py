@@ -1,7 +1,7 @@
 import requests
 from datetime import datetime, timezone, timedelta
 from typing import Dict, List, Any, Optional
-from api.config import SUPABASE_URL, SUPABASE_KEY
+from api.core.config import SUPABASE_URL, SUPABASE_KEY
 
 
 def _headers() -> Dict[str, str]:
