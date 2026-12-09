@@ -1,7 +1,6 @@
 {
   "rewrites": [
     { "source": "/api/navigate", "destination": "/api/navigate.py" },
-    { "source": "/api/profile", "destination": "/api/profile.py" },
     { "source": "/api/report", "destination": "/api/report.py" }
   ]
 }
